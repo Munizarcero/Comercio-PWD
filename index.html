@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Guía Comercial Zarcero</title>
+
+  <link rel="manifest" href="manifest.json" />
+  <meta name="theme-color" content="#0f766e" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Guía Zarcero" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-top">
+      <div>
+        <h1>Guía Comercial Zarcero</h1>
+        <small id="status-count">Cargando comercios...</small>
+      </div>
+      <div class="header-actions">
+        <button id="btn-refresh" class="icon-btn" title="Actualizar datos">&#128260;</button>
+        <button id="btn-toggle-view" class="pill-btn">&#128506;&#65039; Mapa</button>
+      </div>
+    </div>
+
+    <div class="search-row">
+      <input type="search" id="search-input" placeholder="Buscar comercio, servicio o producto..." />
+    </div>
+
+    <div class="filters-row">
+      <select id="filter-category">
+        <option value="">Todas las categorías</option>
+      </select>
+      <select id="filter-district">
+        <option value="">Todos los distritos</option>
+      </select>
+    </div>
+
+    <div class="chips-row">
+      <button id="chip-open" class="chip">&#128994; Abierto ahora</button>
+      <button id="chip-nearby" class="chip">&#128205; Cerca de mí</button>
+      <button id="chip-favs" class="chip">&#10084;&#65039; Favoritos (<span id="fav-count">0</span>)</button>
+    </div>
+  </header>
+
+  <div id="ios-install-banner" class="ios-banner hidden">
+    <span>&#128242; Instalá esta app en tu iPhone: tocá <strong>Compartir</strong> y luego <strong>"Agregar a inicio"</strong>.</span>
+    <button id="close-ios-banner" aria-label="Cerrar">&#10005;</button>
+  </div>
+
+  <main>
+    <section id="list-view" class="list-view"></section>
+    <section id="map-view" class="map-view hidden">
+      <div id="map-info" class="map-info hidden"></div>
+      <div id="map"></div>
+    </section>
+  </main>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
