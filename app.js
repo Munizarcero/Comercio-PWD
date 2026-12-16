@@ -209,8 +209,8 @@ function transformRows(rows) {
     const mapsUrl = (r[9] || "").trim();
     let coords = null;
     if (latIdx !== -1 && lngIdx !== -1 && r[latIdx] && r[lngIdx]) {
-      const lat = parseFloat(r[latIdx]);
-      const lng = parseFloat(r[lngIdx]);
+      const lat = parseFloat(String(r[latIdx]).replace(",", "."));
+      const lng = parseFloat(String(r[lngIdx]).replace(",", "."));
       if (!isNaN(lat) && !isNaN(lng)) coords = [lat, lng];
     }
     if (!coords) coords = extractCoordsFromUrl(mapsUrl);
