@@ -1,13 +1,13 @@
 {
-  "name": "Catálogo Comercial Zarcero",
+  "name": "Municipalidad de Zarcero - Guía Comercial",
   "short_name": "Guía Zarcero",
   "description": "Directorio comercial interactivo conectado en tiempo real",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#ffffff",
-  "theme_color": "#0f766e",
+  "background_color": "#007a33",
+  "theme_color": "#007a33",
   "icons": [
     {
       "src": "icons/icon-192.png",
