@@ -45,6 +45,7 @@
       <button id="chip-open" class="chip">&#128994; Abierto ahora</button>
       <button id="chip-nearby" class="chip">&#128205; Cerca de mí</button>
       <button id="chip-favs" class="chip">&#10084;&#65039; Favoritos (<span id="fav-count">0</span>)</button>
+      <button id="chip-clear" class="chip hidden">&#129529; Limpiar</button>
     </div>
   </header>
 
@@ -60,6 +61,15 @@
       <div id="map"></div>
     </section>
   </main>
+
+  <!-- Modal de Ficha Completa -->
+  <div id="detail-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" onclick="closeDetail()"></div>
+    <div class="modal-sheet">
+      <button class="modal-close" onclick="closeDetail()" aria-label="Cerrar">&#10005;</button>
+      <div id="modal-body"></div>
+    </div>
+  </div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script src="app.js"></script>
