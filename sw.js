@@ -1,4 +1,4 @@
-const CACHE_NAME = "sheetmap-zarcero-v5";
+const CACHE_NAME = "sheetmap-zarcero-v6";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
