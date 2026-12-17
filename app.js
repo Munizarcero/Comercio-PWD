@@ -48,20 +48,27 @@ function setupIOSBanner() {
 }
 
 function bindEvents() {
-  document.getElementById("search-input").addEventListener("input", (e) => {
-    state.search = e.target.value.trim().toLowerCase();
+  const searchInput = document.getElementById("search-input");
+  searchInput.addEventListener("input", () => {
+    state.search = searchInput.value.trim().toLowerCase();
     render();
   });
 
-  document.getElementById("filter-category").addEventListener("change", (e) => {
-    state.category = e.target.value;
+  const catSel = document.getElementById("filter-category");
+  const onCatChange = () => {
+    state.category = catSel.value;
     render();
-  });
+  };
+  catSel.addEventListener("change", onCatChange);
+  catSel.addEventListener("input", onCatChange);
 
-  document.getElementById("filter-district").addEventListener("change", (e) => {
-    state.district = e.target.value;
+  const distSel = document.getElementById("filter-district");
+  const onDistChange = () => {
+    state.district = distSel.value;
     render();
-  });
+  };
+  distSel.addEventListener("change", onDistChange);
+  distSel.addEventListener("input", onDistChange);
 
   document.getElementById("chip-open").addEventListener("click", (e) => {
     state.onlyOpen = !state.onlyOpen;
@@ -85,6 +92,8 @@ function bindEvents() {
     }
   });
 
+  document.getElementById("chip-clear").addEventListener("click", resetAllFilters);
+
   document.getElementById("btn-toggle-view").addEventListener("click", () => {
     showMap = !showMap;
     document.getElementById("list-view").classList.toggle("hidden", showMap);
@@ -99,6 +108,23 @@ function bindEvents() {
   document.getElementById("btn-refresh").addEventListener("click", () => loadData(true));
 }
 
+function resetAllFilters() {
+  state.search = "";
+  state.category = "";
+  state.district = "";
+  state.onlyOpen = false;
+  state.onlyNearby = false;
+  state.onlyFavs = false;
+
+  document.getElementById("search-input").value = "";
+  document.getElementById("filter-category").value = "";
+  document.getElementById("filter-district").value = "";
+  document.getElementById("chip-open").classList.remove("active");
+  document.getElementById("chip-nearby").classList.remove("active");
+  document.getElementById("chip-favs").classList.remove("active");
+  render();
+}
+
 async function loadData(force = false) {
   const statusEl = document.getElementById("status-count");
   statusEl.textContent = "Actualizando catálogo...";
@@ -108,25 +134,20 @@ async function loadData(force = false) {
       const res = await fetch(url);
       if (!res.ok) throw new Error("Error en Apps Script");
       const json = await res.json();
-      allBusinesses = json.map((item, idx) => {
-        const phones = extractCRPhones(item.phone || "");
-        return {
-          id: `${item.name.toLowerCase().replace(/\s+/g, "-")}-${idx}`,
-          name: item.name,
-          category: normalizeCategory(item.category || "Otros"),
-          description: item.description || "",
-          schedule: item.schedule || "",
-          rawPhone: item.phone || "",
-          whatsapp: phones.whatsapp,
-          callPhone: phones.call,
-          address: item.address || "",
-          mapsUrl: item.mapsUrl || "",
-          coords: item.lat && item.lng ? [item.lat, item.lng] : extractCoordsFromUrl(item.mapsUrl || ""),
-          socials: extractLinks(item.social || ""),
-          logoUrl: convertDriveImage(item.logo || ""),
-          district: item.district || "Sin distrito"
-        };
-      });
+      allBusinesses = json.map((item, idx) => buildBusiness({
+        idx,
+        name: item.name,
+        category: item.category,
+        description: item.description,
+        schedule: item.schedule,
+        phone: item.phone,
+        address: item.address,
+        mapsUrl: item.mapsUrl,
+        coords: item.lat && item.lng ? [item.lat, item.lng] : null,
+        social: item.social,
+        logo: item.logo,
+        district: item.district
+      }));
     } else {
       const url = force ? `${SHEET_CSV_URL}&t=${Date.now()}` : SHEET_CSV_URL;
       const res = await fetch(url);
@@ -143,51 +164,50 @@ async function loadData(force = false) {
   }
 }
 
+function buildBusiness({ idx, name, category, description, schedule, phone, address, mapsUrl, coords, social, logo, district }) {
+  const cleanName = (name || "").trim();
+  const slug = cleanName.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9]+/g, "-");
+  const phones = extractCRPhones(phone || "");
+  const cleanMaps = (mapsUrl || "").trim();
+  const parsedSocial = parseSocials((social || "").trim());
+
+  return {
+    id: `${slug}-${idx}`,
+    name: cleanName,
+    category: normalizeCategory((category || "Otros").trim()),
+    description: (description || "").trim(),
+    schedule: (schedule || "").trim(),
+    rawPhone: (phone || "").trim(),
+    whatsapp: phones.whatsapp,
+    callPhone: phones.call,
+    address: (address || "").trim(),
+    mapsUrl: cleanMaps,
+    coords: coords || extractCoordsFromUrl(cleanMaps),
+    socials: parsedSocial.links,
+    socialText: parsedSocial.rawHandle,
+    logoUrl: convertDriveImage((logo || "").trim()),
+    district: (district || "Sin distrito").trim()
+  };
+}
+
 function parseCSV(text) {
   const rows = [];
-  let row = [];
-  let val = "";
-  let inQuotes = false;
-
+  let row = [], val = "", inQuotes = false;
   for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    const next = text[i + 1];
-
+    const char = text[i], next = text[i + 1];
     if (inQuotes) {
-      if (char === '"' && next === '"') {
-        val += '"';
-        i++;
-      } else if (char === '"') {
-        inQuotes = false;
-      } else {
-        val += char;
-      }
+      if (char === '"' && next === '"') { val += '"'; i++; }
+      else if (char === '"') inQuotes = false;
+      else val += char;
     } else {
-      if (char === '"') {
-        inQuotes = true;
-      } else if (char === ",") {
-        row.push(val);
-        val = "";
-      } else if (char === "\r" && next === "\n") {
-        row.push(val);
-        rows.push(row);
-        row = [];
-        val = "";
-        i++;
-      } else if (char === "\n" || char === "\r") {
-        row.push(val);
-        rows.push(row);
-        row = [];
-        val = "";
-      } else {
-        val += char;
-      }
+      if (char === '"') inQuotes = true;
+      else if (char === ",") { row.push(val); val = ""; }
+      else if (char === "\r" && next === "\n") { row.push(val); rows.push(row); row = []; val = ""; i++; }
+      else if (char === "\n" || char === "\r") { row.push(val); rows.push(row); row = []; val = ""; }
+      else val += char;
     }
   }
-  if (val.length > 0 || row.length > 0) {
-    row.push(val);
-    rows.push(row);
-  }
+  if (val.length > 0 || row.length > 0) { row.push(val); rows.push(row); }
   return rows;
 }
 
@@ -206,34 +226,27 @@ function transformRows(rows) {
     const consent = (r[12] || "").trim().toLowerCase();
     if (!name || name === "asdf" || consent !== "acepto") continue;
 
-    const mapsUrl = (r[9] || "").trim();
     let coords = null;
     if (latIdx !== -1 && lngIdx !== -1 && r[latIdx] && r[lngIdx]) {
       const lat = parseFloat(String(r[latIdx]).replace(",", "."));
       const lng = parseFloat(String(r[lngIdx]).replace(",", "."));
       if (!isNaN(lat) && !isNaN(lng)) coords = [lat, lng];
     }
-    if (!coords) coords = extractCoordsFromUrl(mapsUrl);
 
-    const rawPhone = (r[7] || "").trim();
-    const phones = extractCRPhones(rawPhone);
-
-    items.push({
-      id: `${name.toLowerCase().replace(/\s+/g, "-")}-${i}`,
+    items.push(buildBusiness({
+      idx: i,
       name,
-      category: normalizeCategory((r[4] || "Otros").trim()),
-      description: (r[5] || "").trim(),
-      schedule: (r[6] || "").trim(),
-      rawPhone,
-      whatsapp: phones.whatsapp,
-      callPhone: phones.call,
-      address: (r[8] || "").trim(),
-      mapsUrl,
+      category: r[4],
+      description: r[5],
+      schedule: r[6],
+      phone: r[7],
+      address: r[8],
+      mapsUrl: r[9],
       coords,
-      socials: extractLinks((r[10] || "").trim()),
-      logoUrl: convertDriveImage((r[11] || "").trim()),
-      district: (r[13] || "Sin distrito").trim()
-    });
+      social: r[10],
+      logo: r[11],
+      district: r[13]
+    }));
   }
   return items;
 }
@@ -245,7 +258,7 @@ function normalizeCategory(cat) {
 
 function extractCoordsFromUrl(url) {
   if (!url) return null;
-  const match = url.match(/(@|[?&]q=|!3d)([-+]?\d+\.\d+)(?:,|!4d)([-+]?\d+\.\d+)/);
+  const match = url.match(/(@|[?&]q=|[?&]query=|!3d)([-+]?\d+\.\d+)(?:,|%2C|!4d)([-+]?\d+\.\d+)/i);
   if (match) return [parseFloat(match[2]), parseFloat(match[3])];
   return null;
 }
@@ -253,7 +266,7 @@ function extractCoordsFromUrl(url) {
 function convertDriveImage(url) {
   if (!url || !url.startsWith("http")) return "";
   const match = url.match(/[?&]id=([a-zA-Z0-9_-]+)/) || url.match(/\/d\/([a-zA-Z0-9_-]+)/);
-  if (match) return `https://drive.google.com/thumbnail?id=${match[1]}&sz=w400`;
+  if (match) return `https://drive.google.com/thumbnail?id=${match[1]}&sz=w600`;
   return url;
 }
 
@@ -265,10 +278,35 @@ function extractCRPhones(text) {
   return { whatsapp, call };
 }
 
-function extractLinks(text) {
-  if (!text) return [];
-  const raw = text.match(/(?:https?:\/\/|www\.)[^\s,]+/gi) || [];
-  return raw.map((u) => (u.startsWith("http") ? u : `https://${u}`));
+function parseSocials(text) {
+  if (!text) return { links: [], rawHandle: "" };
+  const lower = text.toLowerCase();
+  if (lower.includes("no contamos") || lower === "no tiene" || lower === "no") {
+    return { links: [], rawHandle: "" };
+  }
+
+  const rawUrls = text.match(/(?:https?:\/\/|www\.)[^\s,;]+/gi) || [];
+  const links = [];
+  const seen = new Set();
+
+  rawUrls.forEach((u) => {
+    const clean = u.replace(/[.,;]+$/, "");
+    const full = clean.startsWith("http") ? clean : `https://${clean}`;
+    if (seen.has(full)) return;
+    seen.add(full);
+
+    const low = full.toLowerCase();
+    let label = "Web", cls = "", icon = "&#127760;";
+    if (low.includes("instagram.com")) { label = "Instagram"; cls = "btn-ig"; icon = "&#128248;"; }
+    else if (low.includes("facebook.com") || low.includes("fb.com")) { label = "Facebook"; cls = "btn-fb"; icon = "&#128216;"; }
+    else if (low.includes("tiktok.com")) { label = "TikTok"; cls = "btn-tt"; icon = "&#127925;"; }
+    else if (low.includes("linktr.ee")) { label = "Enlaces"; cls = ""; icon = "&#128279;"; }
+
+    links.push({ url: full, label, cls, icon });
+  });
+
+  const rawHandle = links.length === 0 ? text.trim() : "";
+  return { links, rawHandle };
 }
 
 function isOpenNow(scheduleText) {
@@ -289,7 +327,7 @@ function isOpenNow(scheduleText) {
   if (day === 0 && !s.includes("domingo") && (s.includes("lunes a sabado") || s.includes("lunes a viernes") || s.includes("l-v") || s.includes("l a v"))) return false;
   if (day === 6 && !s.includes("sabado") && !s.includes("s y d") && (s.includes("lunes a viernes") || s.includes("l-v"))) return false;
 
-  const regex = /(\d{1,2})(?::\s*(\d{2})?)?\s*(am|pm|a\.m\.?|p\.m\.?|md)?\s*(?:a|al|-|\/|\s+)\s*(\d{1,2})(?::\s*(\d{2})?)?\s*(am|pm|a\.m\.?|p\.m\.?|md)?/g;
+  const regex = /(\d{1,2})(?::\s*(\d{2})?)?\s*(am|pm|a\.m\.?|p\.m\.?|md)?\s*(?:a|al|-|–|\/|\s+)\s*(\d{1,2})(?::\s*(\d{2})?)?\s*(am|pm|a\.m\.?|p\.m\.?|md)?/g;
   const matches = [...s.matchAll(regex)].filter((m) => m[3] || m[6] || m[2] || m[5]);
   if (matches.length === 0) return null;
 
@@ -316,19 +354,30 @@ function requestUserLocation(btn) {
     return;
   }
   btn.innerHTML = "&#128205; Ubicando...";
+
+  const onSuccess = (pos) => {
+    userLocation = [pos.coords.latitude, pos.coords.longitude];
+    state.onlyNearby = true;
+    btn.innerHTML = "&#128205; Cerca de mí";
+    btn.classList.add("active");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    render();
+  };
+
   navigator.geolocation.getCurrentPosition(
-    (pos) => {
-      userLocation = [pos.coords.latitude, pos.coords.longitude];
-      state.onlyNearby = true;
-      btn.innerHTML = "&#128205; Cerca de mí";
-      btn.classList.add("active");
-      render();
-    },
+    onSuccess,
     () => {
-      btn.innerHTML = "&#128205; Cerca de mí";
-      alert("No se pudo obtener tu ubicación. Verificá los permisos de GPS.");
+      // Segundo intento sin alta precisión (más rápido bajo techo en iPhone)
+      navigator.geolocation.getCurrentPosition(
+        onSuccess,
+        () => {
+          btn.innerHTML = "&#128205; Cerca de mí";
+          alert("No pudimos obtener tu ubicación. En iPhone revisá: Ajustes > Privacidad y seguridad > Localización > Sitios web de Safari.");
+        },
+        { enableHighAccuracy: false, timeout: 10000, maximumAge: 60000 }
+      );
     },
-    { enableHighAccuracy: true, timeout: 8000 }
+    { enableHighAccuracy: true, timeout: 7000, maximumAge: 30000 }
   );
 }
 
@@ -342,6 +391,11 @@ function haversineKm(c1, c2) {
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function formatDist(km) {
+  if (km < 1) return `${Math.round(km * 1000)} m`;
+  return `${km.toFixed(1)} km`;
+}
+
 function populateSelects() {
   const cats = [...new Set(allBusinesses.map((b) => b.category))].sort();
   const dists = [...new Set(allBusinesses.map((b) => b.district))].sort();
@@ -349,13 +403,22 @@ function populateSelects() {
   const catSel = document.getElementById("filter-category");
   catSel.innerHTML = `<option value="">Todas las categorías (${cats.length})</option>` +
     cats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+  catSel.value = cats.includes(state.category) ? state.category : "";
+  state.category = catSel.value;
 
   const distSel = document.getElementById("filter-district");
   distSel.innerHTML = `<option value="">Todos los distritos (${dists.length})</option>` +
     dists.map((d) => `<option value="${escapeHtml(d)}">${escapeHtml(d)}</option>`).join("");
+  distSel.value = dists.includes(state.district) ? state.district : "";
+  state.district = distSel.value;
 }
 
 function getFilteredBusinesses() {
+  // Leer directo del DOM para evitar desincronización en iOS
+  state.category = document.getElementById("filter-category").value;
+  state.district = document.getElementById("filter-district").value;
+  state.search = document.getElementById("search-input").value.trim().toLowerCase();
+
   let list = allBusinesses.map((b) => {
     const openStatus = isOpenNow(b.schedule);
     const distanceKm = userLocation && b.coords ? haversineKm(userLocation, b.coords) : null;
@@ -368,7 +431,7 @@ function getFilteredBusinesses() {
     if (state.onlyOpen && b.openStatus !== true) return false;
     if (state.onlyFavs && !favorites.has(b.id)) return false;
     if (state.search) {
-      const hay = `${b.name} ${b.description} ${b.category} ${b.district}`.toLowerCase();
+      const hay = `${b.name} ${b.description} ${b.category} ${b.district} ${b.address}`.toLowerCase();
       if (!hay.includes(state.search)) return false;
     }
     return true;
@@ -384,6 +447,9 @@ function render() {
   const filtered = getFilteredBusinesses();
   document.getElementById("status-count").textContent = `${filtered.length} comercios encontrados`;
   document.getElementById("fav-count").textContent = favorites.size;
+
+  const hasFilters = Boolean(state.search || state.category || state.district || state.onlyOpen || state.onlyNearby || state.onlyFavs);
+  document.getElementById("chip-clear").classList.toggle("hidden", !hasFilters);
 
   const container = document.getElementById("list-view");
   if (filtered.length === 0) {
@@ -405,22 +471,26 @@ function renderCard(b) {
       ? `<span class="badge closed">&#128308; Cerrado</span>`
       : `<span class="badge">&#128338; Ver horario</span>`;
   const distBadge = b.distanceKm !== null
-    ? `<span class="badge dist">&#128205; a ${b.distanceKm.toFixed(1)} km</span>`
+    ? `<span class="badge dist">&#128205; a ${formatDist(b.distanceKm)}</span>`
     : "";
 
   const imgHtml = b.logoUrl
     ? `<img class="card-logo" src="${escapeHtml(b.logoUrl)}" alt="${escapeHtml(b.name)}" loading="lazy" onerror="this.style.display='none'" />`
     : `<div class="card-logo" style="display:flex;align-items:center;justify-content:center;font-size:1.5rem;">&#127978;</div>`;
 
+  const socialButtons = b.socials
+    .map((s) => `<a class="btn-action ${s.cls}" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${s.icon} ${s.label}</a>`)
+    .join("");
+
   return `
     <article class="card">
-      <div class="card-head">
+      <div class="card-head" onclick="openDetail('${b.id}')" style="cursor:pointer">
         ${imgHtml}
         <div class="card-title-wrap">
           <div class="card-title">${escapeHtml(b.name)}</div>
           <div class="card-meta">${escapeHtml(b.category)} &bull; ${escapeHtml(b.district)}</div>
         </div>
-        <button class="fav-btn" onclick="toggleFav('${escapeHtml(b.id)}')" aria-label="Favorito">
+        <button class="fav-btn" onclick="event.stopPropagation(); toggleFav('${b.id}')" aria-label="Favorito">
           ${isFav ? "&#10084;&#65039;" : "&#129293;"}
         </button>
       </div>
@@ -429,17 +499,61 @@ function renderCard(b) {
       ${b.description ? `<p class="card-desc">${escapeHtml(b.description)}</p>` : ""}
       ${b.address ? `<div class="card-info">&#128204; ${escapeHtml(b.address)}</div>` : ""}
       ${b.schedule ? `<div class="card-info">&#128338; ${escapeHtml(b.schedule)}</div>` : ""}
+      ${b.socialText ? `<div class="card-info">&#128241; Red social: ${escapeHtml(b.socialText)}</div>` : ""}
 
       <div class="card-actions">
         ${waHref ? `<a class="btn-action btn-wa" href="${waHref}" target="_blank" rel="noopener">&#128172; WhatsApp</a>` : ""}
         ${b.callPhone ? `<a class="btn-action" href="tel:+506${b.callPhone}">&#128222; Llamar</a>` : ""}
-        ${b.mapsUrl ? `<a class="btn-action btn-map" href="${escapeHtml(b.mapsUrl)}" target="_blank" rel="noopener">&#128506;&#65039; Cómo llegar</a>` : ""}
-        ${b.socials[0] ? `<a class="btn-action" href="${escapeHtml(b.socials[0])}" target="_blank" rel="noopener">&#127760; Red / Web</a>` : ""}
-        <button class="btn-action" onclick="shareBusiness('${escapeHtml(b.id)}')">&#128279; Compartir</button>
+        ${b.mapsUrl ? `<a class="btn-action btn-map" href="${escapeHtml(b.mapsUrl)}" target="_blank" rel="noopener">&#128506;&#65039; Maps</a>` : ""}
+        ${socialButtons}
+        <button class="btn-action" onclick="openDetail('${b.id}')">&#8505;&#65039; Ficha</button>
+        <button class="btn-action" onclick="shareBusiness('${b.id}')">&#128279; Compartir</button>
       </div>
     </article>
   `;
 }
+
+window.openDetail = function (id) {
+  const b = getFilteredBusinesses().find((x) => x.id === id) || allBusinesses.find((x) => x.id === id);
+  if (!b) return;
+
+  const isFav = favorites.has(b.id);
+  const waMsg = encodeURIComponent(`Hola ${b.name}, vi su comercio en el Catálogo Comercial de Zarcero y me gustaría hacer una consulta.`);
+  const waHref = b.whatsapp ? `https://wa.me/506${b.whatsapp}?text=${waMsg}` : "";
+  const socialButtons = b.socials
+    .map((s) => `<a class="btn-action ${s.cls}" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${s.icon} ${s.label}</a>`)
+    .join("");
+
+  document.getElementById("modal-body").innerHTML = `
+    ${b.logoUrl ? `<img class="modal-hero" src="${escapeHtml(b.logoUrl)}" alt="${escapeHtml(b.name)}" onerror="this.style.display='none'" />` : ""}
+    <h2 style="font-size:1.25rem;margin-bottom:4px;">${escapeHtml(b.name)}</h2>
+    <div style="color:#6b7280;font-size:0.88rem;margin-bottom:10px;">
+      ${escapeHtml(b.category)} &bull; ${escapeHtml(b.district)}
+      ${b.distanceKm != null ? ` &bull; a ${formatDist(b.distanceKm)}` : ""}
+    </div>
+
+    ${b.description ? `<div class="modal-section"><strong>Descripción:</strong><br>${escapeHtml(b.description)}</div>` : ""}
+    ${b.schedule ? `<div class="modal-section"><strong>Horario:</strong><br>${escapeHtml(b.schedule)}</div>` : ""}
+    ${b.address ? `<div class="modal-section"><strong>Dirección exacta:</strong><br>${escapeHtml(b.address)}</div>` : ""}
+    ${b.rawPhone ? `<div class="modal-section"><strong>Teléfono / WhatsApp:</strong><br>${escapeHtml(b.rawPhone)}</div>` : ""}
+    ${b.socialText ? `<div class="modal-section"><strong>Red social:</strong><br>${escapeHtml(b.socialText)}</div>` : ""}
+
+    <div class="card-actions" style="margin-top:16px;">
+      ${waHref ? `<a class="btn-action btn-wa" href="${waHref}" target="_blank" rel="noopener">&#128172; WhatsApp</a>` : ""}
+      ${b.callPhone ? `<a class="btn-action" href="tel:+506${b.callPhone}">&#128222; Llamar</a>` : ""}
+      ${b.mapsUrl ? `<a class="btn-action btn-map" href="${escapeHtml(b.mapsUrl)}" target="_blank" rel="noopener">&#128506;&#65039; Ir a Maps</a>` : ""}
+      ${socialButtons}
+      <button class="btn-action" onclick="toggleFav('${b.id}'); openDetail('${b.id}')">${isFav ? "&#10084;&#65039; Guardado" : "&#129293; Favorito"}</button>
+      <button class="btn-action" onclick="shareBusiness('${b.id}')">&#128279; Compartir</button>
+    </div>
+  `;
+
+  document.getElementById("detail-modal").classList.remove("hidden");
+};
+
+window.closeDetail = function () {
+  document.getElementById("detail-modal").classList.add("hidden");
+};
 
 window.toggleFav = function (id) {
   if (favorites.has(id)) favorites.delete(id);
@@ -474,8 +588,9 @@ function renderMap(list = getFilteredBusinesses()) {
   markersLayer.clearLayers();
 
   if (userLocation) {
-    L.circleMarker(userLocation, { radius: 8, color: "#0284c7", fillOpacity: 0.9 })
-      .bindPopup("Estás aquí")
+    L.circle(userLocation, { radius: 2000, color: "#0284c7", fillOpacity: 0.08, weight: 1 }).addTo(markersLayer);
+    L.circleMarker(userLocation, { radius: 8, color: "#0284c7", fillColor: "#38bdf8", fillOpacity: 1 })
+      .bindPopup("&#128205; Estás aquí")
       .addTo(markersLayer);
   }
 
@@ -483,22 +598,42 @@ function renderMap(list = getFilteredBusinesses()) {
   list.forEach((b) => {
     if (!b.coords) return;
     bounds.push(b.coords);
-    const waLink = b.whatsapp ? `<br><a href="https://wa.me/506${b.whatsapp}" target="_blank">WhatsApp</a>` : "";
-    const gMaps = b.mapsUrl ? ` | <a href="${escapeHtml(b.mapsUrl)}" target="_blank">Maps</a>` : "";
-    L.marker(b.coords)
-      .bindPopup(`<strong>${escapeHtml(b.name)}</strong><br>${escapeHtml(b.category)} (${escapeHtml(b.district)})${waLink}${gMaps}`)
-      .addTo(markersLayer);
+
+    const waLink = b.whatsapp ? `<a href="https://wa.me/506${b.whatsapp}" target="_blank">WhatsApp</a>` : "";
+    const gMaps = b.mapsUrl ? `<a href="${escapeHtml(b.mapsUrl)}" target="_blank">Maps</a>` : "";
+    const socialsHtml = b.socials.map((s) => `<a href="${escapeHtml(s.url)}" target="_blank">${s.label}</a>`).join(" &bull; ");
+    const linksRow = [waLink, gMaps, socialsHtml].filter(Boolean).join(" &bull; ");
+
+    const popupHtml = `
+      <div style="min-width:200px;font-size:0.85rem;line-height:1.35;">
+        <strong>${escapeHtml(b.name)}</strong><br>
+        <span style="color:#6b7280;">${escapeHtml(b.category)} &bull; ${escapeHtml(b.district)}</span>
+        ${b.distanceKm != null ? `<br><span style="color:#0284c7;font-weight:600;">A ${formatDist(b.distanceKm)}</span>` : ""}
+        ${b.schedule ? `<br>&#128338; ${escapeHtml(b.schedule)}` : ""}
+        ${b.address ? `<br>&#128204; ${escapeHtml(b.address)}` : ""}
+        ${linksRow ? `<div style="margin-top:6px;">${linksRow}</div>` : ""}
+        <button onclick="openDetail('${b.id}')" style="margin-top:8px;width:100%;padding:6px;border:none;border-radius:6px;background:#0f766e;color:#fff;font-weight:600;cursor:pointer;">
+          Ver ficha completa
+        </button>
+      </div>
+    `;
+
+    L.marker(b.coords).bindPopup(popupHtml).addTo(markersLayer);
   });
 
   const infoEl = document.getElementById("map-info");
   if (list.length > bounds.length) {
-    infoEl.textContent = `Mostrando ${bounds.length} de ${list.length} con GPS (ejecutá resolverCoordenadas en el Sheet para ver todos)`;
+    infoEl.textContent = `Mostrando ${bounds.length} de ${list.length} con GPS`;
     infoEl.classList.remove("hidden");
   } else {
     infoEl.classList.add("hidden");
   }
 
-  if (bounds.length > 0) map.fitBounds(bounds, { padding: [30, 30], maxZoom: 15 });
+  if (state.onlyNearby && userLocation) {
+    map.setView(userLocation, 14);
+  } else if (bounds.length > 0) {
+    map.fitBounds(bounds, { padding: [30, 30], maxZoom: 15 });
+  }
 }
 
 function escapeHtml(str) {
