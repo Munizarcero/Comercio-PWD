@@ -1,7 +1,8 @@
 const SHEET_ID = "1C8h-LC1wu15TvjiXlVnTc0MzqkTEhy5zLv4ZUwNoBOg";
 const SHEET_GID = "1657694311";
 const SHEET_CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${SHEET_GID}`;
-const APPS_SCRIPT_URL = "";
+// Pegá aquí la URL de tu Aplicación Web de Apps Script para proteger cédulas:
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbyqPEaqUNv3rqdJ2q3kHVG6a8F7Vqt46Ml48GwZIgEARU5ZUTdw8mPUjzjfGfNfb73v/exec";
 
 const DEFAULT_CENTER = [10.1856, -84.3917];
 
@@ -11,6 +12,7 @@ let userLocation = null;
 let showMap = false;
 let map = null;
 let markersLayer = null;
+let userLayer = null;
 
 const state = {
   search: "",
@@ -55,18 +57,12 @@ function bindEvents() {
   });
 
   const catSel = document.getElementById("filter-category");
-  const onCatChange = () => {
-    state.category = catSel.value;
-    render();
-  };
+  const onCatChange = () => { state.category = catSel.value; render(); };
   catSel.addEventListener("change", onCatChange);
   catSel.addEventListener("input", onCatChange);
 
   const distSel = document.getElementById("filter-district");
-  const onDistChange = () => {
-    state.district = distSel.value;
-    render();
-  };
+  const onDistChange = () => { state.district = distSel.value; render(); };
   distSel.addEventListener("change", onDistChange);
   distSel.addEventListener("input", onDistChange);
 
@@ -106,6 +102,17 @@ function bindEvents() {
   });
 
   document.getElementById("btn-refresh").addEventListener("click", () => loadData(true));
+
+  // Soporte de botón "Atrás" y tecla Esc para cerrar la Ficha Completa
+  window.addEventListener("popstate", () => {
+    const id = new URLSearchParams(window.location.search).get("comercio");
+    if (id) openDetail(id, false);
+    else document.getElementById("detail-modal").classList.add("hidden");
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeDetail();
+  });
 }
 
 function resetAllFilters() {
@@ -135,7 +142,7 @@ async function loadData(force = false) {
       if (!res.ok) throw new Error("Error en Apps Script");
       const json = await res.json();
       allBusinesses = json.map((item, idx) => buildBusiness({
-        idx,
+        idx: item.rowIndex || (idx + 1),
         name: item.name,
         category: item.category,
         description: item.description,
@@ -158,9 +165,17 @@ async function loadData(force = false) {
     }
     populateSelects();
     render();
+    checkDeepLink();
   } catch (err) {
     console.error(err);
-    statusEl.textContent = "Error cargando datos (verificá permisos de lectura del Sheet)";
+    statusEl.textContent = "Error cargando datos (verificá conexión o URL)";
+  }
+}
+
+function checkDeepLink() {
+  const id = new URLSearchParams(window.location.search).get("comercio");
+  if (id && allBusinesses.some((b) => b.id === id)) {
+    openDetail(id, false);
   }
 }
 
@@ -185,7 +200,8 @@ function buildBusiness({ idx, name, category, description, schedule, phone, addr
     coords: coords || extractCoordsFromUrl(cleanMaps),
     socials: parsedSocial.links,
     socialText: parsedSocial.rawHandle,
-    logoUrl: convertDriveImage((logo || "").trim()),
+    logoThumb: convertDriveImage((logo || "").trim(), 250),
+    logoFull: convertDriveImage((logo || "").trim(), 800),
     district: (district || "Sin distrito").trim()
   };
 }
@@ -214,8 +230,9 @@ function parseCSV(text) {
 function transformRows(rows) {
   if (rows.length < 2) return [];
   const headers = rows[0].map((h) => h.trim().toLowerCase());
-  const latIdx = headers.findIndex((h) => h.includes("lat"));
-  const lngIdx = headers.findIndex((h) => h.includes("lon") || h.includes("lng"));
+  const latIdx = headers.findIndex((h) => h === "latitud" || h === "lat");
+  const lngIdx = headers.findIndex((h) => h === "longitud" || h === "lng" || h === "lon");
+  const estadoIdx = headers.findIndex((h) => h === "estado");
 
   const items = [];
   for (let i = 1; i < rows.length; i++) {
@@ -224,7 +241,8 @@ function transformRows(rows) {
 
     const name = (r[3] || "").trim();
     const consent = (r[12] || "").trim().toLowerCase();
-    if (!name || name === "asdf" || consent !== "acepto") continue;
+    const estado = estadoIdx !== -1 ? (r[estadoIdx] || "").trim().toLowerCase() : "";
+    if (!name || name === "asdf" || consent !== "acepto" || estado === "oculto") continue;
 
     let coords = null;
     if (latIdx !== -1 && lngIdx !== -1 && r[latIdx] && r[lngIdx]) {
@@ -252,25 +270,38 @@ function transformRows(rows) {
 }
 
 function normalizeCategory(cat) {
-  if (cat.toLowerCase().startsWith("gastronom")) return "Gastronomía";
+  const low = cat.toLowerCase();
+  if (low.startsWith("gastronom")) return "Gastronomía";
+  if (low.includes("carnicer")) return "Carnicerías";
+  if (low.includes("panaderia") || low.includes("reposter")) return "Panadería y Repostería";
+  if (low.includes("lácteos") || low.includes("lacteos")) return "Productos Lácteos";
   return cat;
 }
 
 function extractCoordsFromUrl(url) {
   if (!url) return null;
-  const pin = url.match(/!3d([-+]?\d+\.\d+)!4d([-+]?\d+\.\d+)/) ||
-              url.match(/[?&](?:q|query)=([-+]?\d+\.\d+)(?:,|%2C)([-+]?\d+\.\d+)/i) ||
-              url.match(/@([-+]?\d+\.\d+),([-+]?\d+\.\d+)/);
-  if (pin) return [parseFloat(pin[1]), parseFloat(pin[2])];
+  const match = url.match(/!3d([-+]?\d+\.\d+)!4d([-+]?\d+\.\d+)/) ||
+                url.match(/[?&](?:q|query)=([-+]?\d+\.\d+)(?:,|%2C)([-+]?\d+\.\d+)/i) ||
+                url.match(/@([-+]?\d+\.\d+),([-+]?\d+\.\d+)/);
+  if (match) return [parseFloat(match[1]), parseFloat(match[2])];
   return null;
 }
 
-function convertDriveImage(url) {
+function convertDriveImage(url, size = 400) {
   if (!url || !url.startsWith("http")) return "";
   const match = url.match(/[?&]id=([a-zA-Z0-9_-]+)/) || url.match(/\/d\/([a-zA-Z0-9_-]+)/);
-  if (match) return `https://drive.google.com/thumbnail?id=${match[1]}&sz=w600`;
+  if (match) return `https://drive.google.com/thumbnail?id=${match[1]}&sz=w${size}`;
   return url;
 }
+
+window.imgFallback = function (imgEl, isHero = false) {
+  if (isHero) { imgEl.style.display = "none"; return; }
+  const ph = document.createElement("div");
+  ph.className = "card-logo";
+  ph.style.cssText = "display:flex;align-items:center;justify-content:center;font-size:1.5rem;";
+  ph.innerHTML = "&#127978;";
+  imgEl.replaceWith(ph);
+};
 
 function extractCRPhones(text) {
   const clean = text.replace(/[-\s()]/g, "");
@@ -288,8 +319,7 @@ function parseSocials(text) {
   }
 
   const rawUrls = text.match(/(?:https?:\/\/|www\.)[^\s,;]+/gi) || [];
-  const links = [];
-  const seen = new Set();
+  const links = [], seen = new Set();
 
   rawUrls.forEach((u) => {
     const clean = u.replace(/[.,;]+$/, "");
@@ -307,8 +337,7 @@ function parseSocials(text) {
     links.push({ url: full, label, cls, icon });
   });
 
-  const rawHandle = links.length === 0 ? text.trim() : "";
-  return { links, rawHandle };
+  return { links, rawHandle: links.length === 0 ? text.trim() : "" };
 }
 
 function isOpenNow(scheduleText) {
@@ -369,7 +398,6 @@ function requestUserLocation(btn) {
   navigator.geolocation.getCurrentPosition(
     onSuccess,
     () => {
-      // Segundo intento sin alta precisión (más rápido bajo techo en iPhone)
       navigator.geolocation.getCurrentPosition(
         onSuccess,
         () => {
@@ -416,7 +444,6 @@ function populateSelects() {
 }
 
 function getFilteredBusinesses() {
-  // Leer directo del DOM para evitar desincronización en iOS
   state.category = document.getElementById("filter-category").value;
   state.district = document.getElementById("filter-district").value;
   state.search = document.getElementById("search-input").value.trim().toLowerCase();
@@ -465,7 +492,7 @@ function render() {
 
 function renderCard(b) {
   const isFav = favorites.has(b.id);
-  const waMsg = encodeURIComponent(`Hola ${b.name}, vi su comercio en el Catálogo Comercial de Zarcero y me gustaría hacer una consulta.`);
+  const waMsg = encodeURIComponent(`Hola ${b.name}, vi su comercio en la Guía Comercial de la Municipalidad de Zarcero y me gustaría hacer una consulta.`);
   const waHref = b.whatsapp ? `https://wa.me/506${b.whatsapp}?text=${waMsg}` : "";
   const openBadge = b.openStatus === true
     ? `<span class="badge open">&#128994; Abierto ahora</span>`
@@ -476,8 +503,8 @@ function renderCard(b) {
     ? `<span class="badge dist">&#128205; a ${formatDist(b.distanceKm)}</span>`
     : "";
 
-  const imgHtml = b.logoUrl
-    ? `<img class="card-logo" src="${escapeHtml(b.logoUrl)}" alt="${escapeHtml(b.name)}" loading="lazy" onerror="this.style.display='none'" />`
+  const imgHtml = b.logoThumb
+    ? `<img class="card-logo" src="${escapeHtml(b.logoThumb)}" alt="${escapeHtml(b.name)}" loading="lazy" onerror="imgFallback(this)" />`
     : `<div class="card-logo" style="display:flex;align-items:center;justify-content:center;font-size:1.5rem;">&#127978;</div>`;
 
   const socialButtons = b.socials
@@ -515,19 +542,23 @@ function renderCard(b) {
   `;
 }
 
-window.openDetail = function (id) {
+window.openDetail = function (id, pushUrl = true) {
   const b = getFilteredBusinesses().find((x) => x.id === id) || allBusinesses.find((x) => x.id === id);
   if (!b) return;
 
+  if (pushUrl) {
+    history.pushState({ detailId: id }, "", `?comercio=${encodeURIComponent(id)}`);
+  }
+
   const isFav = favorites.has(b.id);
-  const waMsg = encodeURIComponent(`Hola ${b.name}, vi su comercio en el Catálogo Comercial de Zarcero y me gustaría hacer una consulta.`);
+  const waMsg = encodeURIComponent(`Hola ${b.name}, vi su comercio en la Guía Comercial de la Municipalidad de Zarcero y me gustaría hacer una consulta.`);
   const waHref = b.whatsapp ? `https://wa.me/506${b.whatsapp}?text=${waMsg}` : "";
   const socialButtons = b.socials
     .map((s) => `<a class="btn-action ${s.cls}" href="${escapeHtml(s.url)}" target="_blank" rel="noopener">${s.icon} ${s.label}</a>`)
     .join("");
 
   document.getElementById("modal-body").innerHTML = `
-    ${b.logoUrl ? `<img class="modal-hero" src="${escapeHtml(b.logoUrl)}" alt="${escapeHtml(b.name)}" onerror="this.style.display='none'" />` : ""}
+    ${b.logoFull ? `<img class="modal-hero" src="${escapeHtml(b.logoFull)}" alt="${escapeHtml(b.name)}" onerror="imgFallback(this, true)" />` : ""}
     <h2 style="font-size:1.25rem;margin-bottom:4px;">${escapeHtml(b.name)}</h2>
     <div style="color:#6b7280;font-size:0.88rem;margin-bottom:10px;">
       ${escapeHtml(b.category)} &bull; ${escapeHtml(b.district)}
@@ -545,7 +576,7 @@ window.openDetail = function (id) {
       ${b.callPhone ? `<a class="btn-action" href="tel:+506${b.callPhone}">&#128222; Llamar</a>` : ""}
       ${b.mapsUrl ? `<a class="btn-action btn-map" href="${escapeHtml(b.mapsUrl)}" target="_blank" rel="noopener">&#128506;&#65039; Ir a Maps</a>` : ""}
       ${socialButtons}
-      <button class="btn-action" onclick="toggleFav('${b.id}'); openDetail('${b.id}')">${isFav ? "&#10084;&#65039; Guardado" : "&#129293; Favorito"}</button>
+      <button class="btn-action" onclick="toggleFav('${b.id}'); openDetail('${b.id}', false)">${isFav ? "&#10084;&#65039; Guardado" : "&#129293; Favorito"}</button>
       <button class="btn-action" onclick="shareBusiness('${b.id}')">&#128279; Compartir</button>
     </div>
   `;
@@ -554,7 +585,15 @@ window.openDetail = function (id) {
 };
 
 window.closeDetail = function () {
-  document.getElementById("detail-modal").classList.add("hidden");
+  const modal = document.getElementById("detail-modal");
+  if (modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+
+  if (history.state && history.state.detailId) {
+    history.back();
+  } else if (window.location.search.includes("comercio=")) {
+    history.replaceState(null, "", window.location.pathname);
+  }
 };
 
 window.toggleFav = function (id) {
@@ -567,12 +606,13 @@ window.toggleFav = function (id) {
 window.shareBusiness = async function (id) {
   const b = allBusinesses.find((x) => x.id === id);
   if (!b) return;
-  const text = `${b.name} (${b.district})\n${b.description}\n${b.address}\n${b.mapsUrl || window.location.href}`;
+  const shareUrl = `${window.location.origin}${window.location.pathname}?comercio=${encodeURIComponent(b.id)}`;
+  const text = `${b.name} (${b.district}) - Guía Comercial de la Municipalidad de Zarcero\n${b.address}`;
   if (navigator.share) {
-    try { await navigator.share({ title: b.name, text, url: b.mapsUrl || window.location.href }); } catch {}
+    try { await navigator.share({ title: b.name, text, url: shareUrl }); } catch {}
   } else if (navigator.clipboard) {
-    await navigator.clipboard.writeText(text);
-    alert("Información copiada al portapapeles");
+    await navigator.clipboard.writeText(`${text}\n${shareUrl}`);
+    alert("Enlace directo copiado al portapapeles");
   }
 };
 
@@ -582,18 +622,23 @@ function initMap() {
   L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
     attribution: "&copy; OpenStreetMap"
   }).addTo(map);
-  markersLayer = L.layerGroup().addTo(map);
+
+  userLayer = L.layerGroup().addTo(map);
+  markersLayer = typeof L.markerClusterGroup === "function"
+    ? L.markerClusterGroup({ spiderfyOnMaxZoom: true, showCoverageOnHover: false, maxClusterRadius: 42 }).addTo(map)
+    : L.layerGroup().addTo(map);
 }
 
 function renderMap(list = getFilteredBusinesses()) {
-  if (!map || !markersLayer) return;
+  if (!map || !markersLayer || !userLayer) return;
+  userLayer.clearLayers();
   markersLayer.clearLayers();
 
   if (userLocation) {
-    L.circle(userLocation, { radius: 2000, color: "#0284c7", fillOpacity: 0.08, weight: 1 }).addTo(markersLayer);
+    L.circle(userLocation, { radius: 2000, color: "#0284c7", fillOpacity: 0.08, weight: 1 }).addTo(userLayer);
     L.circleMarker(userLocation, { radius: 8, color: "#0284c7", fillColor: "#38bdf8", fillOpacity: 1 })
       .bindPopup("&#128205; Estás aquí")
-      .addTo(markersLayer);
+      .addTo(userLayer);
   }
 
   const bounds = [];
@@ -614,13 +659,13 @@ function renderMap(list = getFilteredBusinesses()) {
         ${b.schedule ? `<br>&#128338; ${escapeHtml(b.schedule)}` : ""}
         ${b.address ? `<br>&#128204; ${escapeHtml(b.address)}` : ""}
         ${linksRow ? `<div style="margin-top:6px;">${linksRow}</div>` : ""}
-        <button onclick="openDetail('${b.id}')" style="margin-top:8px;width:100%;padding:6px;border:none;border-radius:6px;background:#0f766e;color:#fff;font-weight:600;cursor:pointer;">
+        <button onclick="openDetail('${b.id}')" style="margin-top:8px;width:100%;padding:6px;border:none;border-radius:6px;background:#007a33;color:#fff;font-weight:600;cursor:pointer;">
           Ver ficha completa
         </button>
       </div>
     `;
 
-    L.marker(b.coords).bindPopup(popupHtml).addTo(markersLayer);
+    markersLayer.addLayer(L.marker(b.coords).bindPopup(popupHtml));
   });
 
   const infoEl = document.getElementById("map-info");
