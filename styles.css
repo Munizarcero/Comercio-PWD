@@ -1,6 +1,6 @@
 :root {
-  --primary: #0f766e;
-  --primary-dark: #115e59;
+  --primary: #007a33;
+  --primary-dark: #005c26;
   --bg: #f3f4f6;
   --card: #ffffff;
   --text: #111827;
@@ -273,3 +273,35 @@ body {
 }
 
 .modal-section strong { color: #111827; }
+
+.header-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+}
+
+.header-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 10px;
+  object-fit: cover;
+  border: 1px solid rgba(255,255,255,0.35);
+  flex-shrink: 0;
+}
+
+.brand-text { min-width: 0; }
+
+.brand-kicker {
+  font-size: 0.78rem;
+  font-weight: 600;
+  opacity: 0.95;
+  line-height: 1.2;
+}
+
+.header-top h1 {
+  font-size: 0.98rem;
+  line-height: 1.15;
+  margin: 1px 0 2px;
+}
