@@ -258,8 +258,10 @@ function normalizeCategory(cat) {
 
 function extractCoordsFromUrl(url) {
   if (!url) return null;
-  const match = url.match(/(@|[?&]q=|[?&]query=|!3d)([-+]?\d+\.\d+)(?:,|%2C|!4d)([-+]?\d+\.\d+)/i);
-  if (match) return [parseFloat(match[2]), parseFloat(match[3])];
+  const pin = url.match(/!3d([-+]?\d+\.\d+)!4d([-+]?\d+\.\d+)/) ||
+              url.match(/[?&](?:q|query)=([-+]?\d+\.\d+)(?:,|%2C)([-+]?\d+\.\d+)/i) ||
+              url.match(/@([-+]?\d+\.\d+),([-+]?\d+\.\d+)/);
+  if (pin) return [parseFloat(pin[1]), parseFloat(pin[2])];
   return null;
 }
 
